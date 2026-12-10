@@ -69,6 +69,7 @@
   input::placeholder { color: #A9A39A; }
   .btn { background: var(--ink); color: #fff; border: 0; border-radius: 2px; padding: 12px 16px; font-weight: 500; font-size: 13px;
     letter-spacing: .12em; text-transform: uppercase; flex: none; }
+  .qty-input { width: 72px; flex: none; text-align: center; padding-left: 6px; padding-right: 6px; }
   .add-btn { width: 46px; padding: 0; font-size: 22px; font-weight: 300; letter-spacing: 0; }
 
   .add-wrap { position: relative; flex: 1; }
@@ -118,6 +119,12 @@
   .chk.done { background: var(--ink); }
   .item-name { flex: 1; font-size: 15px; line-height: 1.35; word-break: break-word; }
   .item-name.done { color: #A9A39A; text-decoration: line-through; }
+  .qty { flex: none; border: 1px solid var(--shallow); background: var(--shallow); color: var(--gold-text); border-radius: 2px;
+    padding: 3px 9px; font-size: 13px; font-weight: 500; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+  .qty.empty-qty { background: transparent; border: 1px dashed #D9CFBE; color: var(--muted); font-weight: 400; font-size: 12px; }
+  @media (hover: hover) { .qty.empty-qty { opacity: 0; } .item-row:hover .qty.empty-qty, .qty.empty-qty:focus-visible { opacity: 1; } }
+  .qty.done { background: transparent; border-color: var(--line); color: #A9A39A; }
+  .qty-edit { width: 96px; flex: none; padding: 5px 8px; font-size: 16px; text-align: center; }
   .del { opacity: 0; width: 32px; height: 32px; border: 0; background: transparent; color: var(--muted); font-size: 20px; font-weight: 300;
     display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: opacity .1s, color .1s; }
   .item-row:hover .del, .del:focus-visible { opacity: 1; }
@@ -159,6 +166,7 @@
           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest">
         <ul class="suggest" id="suggest" role="listbox" hidden></ul>
       </div>
+      <input id="qty-input" class="qty-input" placeholder="Qté" autocomplete="off" enterkeyhint="done" aria-label="Quantité (facultatif)">
       <button class="btn add-btn" data-act="add" aria-label="Ajouter">+</button>
     </div>
     <div class="chips" id="cat-pills"></div>
@@ -271,6 +279,7 @@ let retryTimer = null;
 let selCat    = "other";
 let quickOpen = false;
 let editFavs  = false;
+let editingQty = null;   // id de l'article dont la quantité est en cours de modification
 let catTouched = false;  // catégorie choisie à la main pour l'article en cours
 let sugg = [], activeSugg = -1;
 let history = {};        // articles déjà ajoutés sur ce téléphone : nom → catégorie, nb d'ajouts
@@ -285,6 +294,7 @@ function normCat(id) { return CAT_IDS.has(id) ? id : "other"; }
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 }
+function cleanQty(q) { return String(q == null ? "" : q).trim().slice(0, 20); }
 function plural(n, word) { return n === 1 ? word : word + "s"; }
 function favKey(f) { return f.name.trim().toLowerCase() + "|" + normCat(f.category); }
 
@@ -330,7 +340,7 @@ async function viaFetch(body) {
 
 function applyServer(s) {
   if (Array.isArray(s.items)) {
-    items = s.items.map(i => ({ ...i, category: normCat(i.category) }));
+    items = s.items.map(i => ({ ...i, category: normCat(i.category), qty: cleanQty(i.qty) }));
   }
   if (Array.isArray(s.favs)) {
     favs = s.favs.map(f => ({ ...f, category: normCat(f.category) }));
@@ -509,7 +519,7 @@ function pickSuggestion(i) {
   const input = document.getElementById("item-input");
   const already = items.some(it => !it.checked && norm(it.name) === norm(s.name));
   if (!already) {
-    const item = { id: uid(), name: s.name, category: s.category, checked: false, addedAt: new Date().toISOString() };
+    const item = { id: uid(), name: s.name, category: s.category, checked: false, addedAt: new Date().toISOString(), qty: takeQty() };
     remember(s.name, s.category);
     mutate({ action: "add", item }, () => items.push(item));
   }
@@ -528,11 +538,19 @@ function autoCategory() {
 }
 
 // ─── ACTIONS ─────────────────────────────────────────────────────────────────
+// Lit puis vide le champ quantité du formulaire
+function takeQty() {
+  const el = document.getElementById("qty-input");
+  const q = cleanQty(el.value);
+  el.value = "";
+  return q;
+}
+
 function addItem() {
   const input = document.getElementById("item-input");
   const name = input.value.trim();
   if (!name) return;
-  const item = { id: uid(), name, category: selCat, checked: false, addedAt: new Date().toISOString() };
+  const item = { id: uid(), name, category: selCat, checked: false, addedAt: new Date().toISOString(), qty: takeQty() };
   remember(name, selCat);
   mutate({ action: "add", item }, () => items.push(item));
   input.value = "";
@@ -545,8 +563,28 @@ function quickAdd(name, cat) {
   remember(name, cat);
   const exists = items.some(i => i.name.toLowerCase() === name.toLowerCase() && !i.checked);
   if (exists) return;
-  const item = { id: uid(), name, category: cat, checked: false, addedAt: new Date().toISOString() };
+  const item = { id: uid(), name, category: cat, checked: false, addedAt: new Date().toISOString(), qty: "" };
   mutate({ action: "add", item }, () => items.push(item));
+}
+
+// ─── QUANTITÉ (toucher la pastille pour la modifier) ─────────────────────────
+function startQtyEdit(id) {
+  if (!items.some(i => i.id === id)) return;
+  editingQty = id;
+  renderList();
+  const el = document.getElementById("qty-edit");
+  if (el) { el.focus(); el.select(); }
+}
+
+function commitQtyEdit(cancel) {
+  const id = editingQty;
+  if (!id) return;
+  const el = document.getElementById("qty-edit");
+  editingQty = null;
+  const item = items.find(i => i.id === id);
+  const qty = el ? cleanQty(el.value) : "";
+  if (cancel || !item || qty === (item.qty || "")) { renderList(); return; }
+  mutate({ action: "setQty", id, qty }, () => { item.qty = qty; });
 }
 
 function toggleItem(id) {
@@ -609,7 +647,7 @@ function selectCat(id) {
 // ─── RENDER ──────────────────────────────────────────────────────────────────
 function render() {
   renderCatPills();
-  renderList();
+  if (!editingQty) renderList();   // ne pas effacer une quantité en cours de saisie
   renderQuickChips();
   renderCounts();
 }
@@ -660,6 +698,11 @@ function renderList() {
           <button class="chk ${item.checked ? "done" : ""}" data-act="toggle" data-id="${esc(item.id)}"
             aria-label="${item.checked ? "Décocher" : "Cocher"} ${esc(item.name)}">${item.checked ? "✓" : ""}</button>
           <span class="item-name ${item.checked ? "done" : ""}">${esc(item.name)}</span>
+          ${editingQty === item.id
+            ? `<input id="qty-edit" class="qty-edit" value="${esc(item.qty || "")}" placeholder="Qté" autocomplete="off" enterkeyhint="done" aria-label="Quantité pour ${esc(item.name)}">`
+            : item.qty
+              ? `<button class="qty ${item.checked ? "done" : ""}" data-act="qty" data-id="${esc(item.id)}" aria-label="Quantité : ${esc(item.qty)}, modifier">${esc(item.qty)}</button>`
+              : `<button class="qty empty-qty" data-act="qty" data-id="${esc(item.id)}" aria-label="Ajouter une quantité pour ${esc(item.name)}">+ qté</button>`}
           <button class="del" data-act="del" data-id="${esc(item.id)}" aria-label="Supprimer ${esc(item.name)}">×</button>
         </li>
       `).join("")}
@@ -696,6 +739,7 @@ document.addEventListener("click", e => {
     case "sugg":      if (!el.classList.contains("in-list")) pickSuggestion(Number(el.dataset.i)); break;
     case "toggle":    toggleItem(el.dataset.id); break;
     case "del":       removeItem(el.dataset.id); break;
+    case "qty":       startQtyEdit(el.dataset.id); break;
     case "clear":     clearChecked(); break;
     case "quick":     toggleQuick(); break;
     case "edit-favs": toggleEditFavs(); break;
@@ -733,6 +777,20 @@ itemInput.addEventListener("keydown", e => {
 ["mousedown", "pointerdown"].forEach(ev =>
   document.getElementById("suggest").addEventListener(ev, e => e.preventDefault()));
 document.getElementById("new-fav-form").addEventListener("submit", addFav);
+
+// Champ quantité du formulaire : Entrée ajoute l'article
+document.getElementById("qty-input").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); addItem(); }
+});
+// Édition d'une quantité dans la liste : Entrée ou toucher ailleurs = valider, Échap = annuler
+document.getElementById("list-area").addEventListener("keydown", e => {
+  if (e.target.id !== "qty-edit") return;
+  if (e.key === "Enter")  { e.preventDefault(); commitQtyEdit(false); }
+  if (e.key === "Escape") { e.preventDefault(); commitQtyEdit(true); }
+});
+document.getElementById("list-area").addEventListener("focusout", e => {
+  if (e.target.id === "qty-edit") commitQtyEdit(false);
+});
 
 // Pause quand l'app est en arrière-plan, rafraîchit au retour
 document.addEventListener("visibilitychange", () => {
